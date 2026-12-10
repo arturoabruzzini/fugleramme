@@ -567,7 +567,9 @@ def test_every_route_is_either_the_kiosk_or_behind_the_password(tmp_path, source
         "/favicon.png",
         "/manifest.webmanifest",
         "/collage.png",
+        "/collage.webp",
         "/round.png",
+        "/round.webp",
         "/frame.e6",
         "/frame.png",
         "/state",
@@ -1223,3 +1225,45 @@ def test_the_round_page_holds_its_last_render_when_the_detector_goes_away(
         assert _fetch(base + "/species")[0] == 503
 
         assert _fetch(base + "/round.png")[::2] == (200, page)
+
+
+def _is_webp(body: bytes) -> bool:
+    return body[:4] == b"RIFF" and body[8:12] == b"WEBP"
+
+
+def test_the_collage_comes_as_webp(frame):
+    status, headers, body = _fetch(frame + "/collage.webp")
+    assert (status, headers["Content-Type"]) == (200, "image/webp")
+    assert _is_webp(body)
+    assert _size(body) == _size(_fetch(frame + "/collage.png")[2])
+
+
+def test_the_round_page_comes_as_webp_with_its_transparency(frame):
+    status, headers, body = _fetch(frame + "/round.webp")
+    assert (status, headers["Content-Type"]) == (200, "image/webp")
+    page = Image.open(io.BytesIO(body))
+    assert _is_webp(body) and page.size == (1600, 1600) and page.mode == "RGBA"
+    assert page.getpixel((0, 0))[3] == 0
+
+
+@pytest.mark.parametrize("route", ["/collage.webp", "/round.webp"])
+def test_an_unchanged_webp_page_is_a_304(frame, route):
+    _status, headers, _body = _fetch(frame + route)
+    assert _fetch(frame + route, headers={"If-None-Match": headers["ETag"]})[0] == 304
+
+
+@pytest.mark.parametrize("route", ["/collage.webp", "/round.webp"])
+def test_the_webp_page_outlives_the_detector(tmp_path, detector, monkeypatch, route):
+    """The Pi's Wi-Fi drops for minutes; the kiosk and the watch keep the last page."""
+    monkeypatch.setattr(api, "_TTL", 0)
+    monkeypatch.setattr(api, "_HOLD", 0)
+    url, fake = detector(count=40, seed=0)
+    for base in _serve(tmp_path, ApiSource(url)):
+        status, _headers, page = _fetch(base + route)
+        assert status == 200 and _is_webp(page)
+
+        fake.shutdown()
+        fake.server_close()
+        assert _fetch(base + "/species")[0] == 503
+
+        assert _fetch(base + route)[::2] == (200, page)

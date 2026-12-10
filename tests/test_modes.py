@@ -429,3 +429,18 @@ def test_the_round_page_gathers_its_birds_under_its_lock(source, images, tmp_pat
     monkeypatch.setattr(modes, "gather_entries", gather)
     modes.round_png_bytes(_ctx(source(rows=[]), images, tmp_path, "collage"))
     assert held == [True]
+
+
+def test_png_and_webp_share_one_render(source, images, tmp_path, monkeypatch):
+    renders = []
+    real = modes.render
+
+    def render(ctx):
+        renders.append(1)
+        return real(ctx)
+
+    monkeypatch.setattr(modes, "render", render)
+    ctx = _ctx(source(rows=[]), images, tmp_path, "collage")
+    modes.page_bytes(ctx, "png")
+    modes.page_bytes(ctx, "webp")
+    assert len(renders) == 1

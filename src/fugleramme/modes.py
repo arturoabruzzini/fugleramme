@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from PIL import Image, ImageOps
 
@@ -439,37 +439,56 @@ def setup_screen(
     return Image.merge("LA", (Image.new("L", size, 0), ImageOps.invert(page)))
 
 
-_cache: tuple[tuple, bytes] | None = None
+Format = Literal["png", "webp"]
+
+
+def encode(page: Image.Image, fmt: Format) -> bytes:
+    buffer = io.BytesIO()
+    if fmt == "png":
+        # Level 4 of 9: the paper's grain barely compresses, so the levels above it
+        # cost a third of the encode for a file a tenth smaller at most.
+        page.save(buffer, format="PNG", compress_level=4)
+        return buffer.getvalue()
+    if page.mode not in ("RGB", "RGBA"):
+        page = page.convert("RGBA" if "A" in page.mode else "RGB")
+    # Lossy at 85 is a tenth of the PNG with no visible change to plate or paper.
+    page.save(buffer, format="WEBP", quality=85, method=4)
+    return buffer.getvalue()
+
+
+_cache: tuple[tuple, Image.Image, dict[Format, bytes]] | None = None
 _cache_lock = threading.Lock()
 
 
-def png_bytes(ctx: Context) -> bytes:
-    """The current page as PNG, for the HTTP endpoints. The lock is held across
-    the render so concurrent kiosk requests wait for one render instead of each
-    doing their own."""
+def page_bytes(ctx: Context, fmt: Format) -> bytes:
+    """The current page, encoded, for the HTTP endpoints. One render serves every
+    format. The lock is held across the render so concurrent kiosk requests wait
+    for one render instead of each doing their own."""
     global _cache
     with _cache_lock:
         key = state_key(ctx)
-        if _cache is not None and _cache[0] == key:
-            return _cache[1]
-        buffer = io.BytesIO()
-        # Level 4 of 9: the paper's grain barely compresses, so the levels above it
-        # cost a third of the encode for a file a tenth smaller at most.
-        render(ctx).save(buffer, format="PNG", compress_level=4)
-        _cache = (key, buffer.getvalue())
-        return _cache[1]
+        if _cache is None or _cache[0] != key:
+            _cache = (key, render(ctx), {})
+        encoded = _cache[2]
+        if fmt not in encoded:
+            encoded[fmt] = encode(_cache[1], fmt)
+        return encoded[fmt]
+
+
+def png_bytes(ctx: Context) -> bytes:
+    return page_bytes(ctx, "png")
 
 
 ROUND_SIZE = 1600  # a full-width phone widget stays sharp; a watch scales it down
 # Hours the round page reaches back, whatever the frame's own lookback is.
 ROUND_HOURS = 12
-_round_cache: tuple[tuple, bytes] | None = None
+_round_cache: tuple[tuple, Image.Image, dict[Format, bytes]] | None = None
 _round_lock = threading.Lock()
 
 
-def round_png_bytes(ctx: Context) -> bytes:
+def round_bytes(ctx: Context, fmt: Format) -> bytes:
     """The birds of the context's window packed into a circle on a clear sheet,
-    as PNG, for round screens that draw their own background. Always a
+    encoded, for round screens that draw their own background. Always a
     collage, whatever the frame's mode, with no names and no margin."""
     global _round_cache
     with _round_lock:
@@ -484,16 +503,20 @@ def round_png_bytes(ctx: Context) -> bytes:
             None,
         )
         key = (tuple((name, str(path)) for name, path in entries), ctx.layout)
-        if _round_cache is not None and _round_cache[0] == key:
-            return _round_cache[1]
-        page = render_collage(
-            entries,
-            (ROUND_SIZE, ROUND_SIZE),
-            layout=ctx.layout,
-            margin=Edges.even(0),
-            round_=True,
-        )
-        buffer = io.BytesIO()
-        page.save(buffer, format="PNG", compress_level=4)
-        _round_cache = (key, buffer.getvalue())
-        return _round_cache[1]
+        if _round_cache is None or _round_cache[0] != key:
+            page = render_collage(
+                entries,
+                (ROUND_SIZE, ROUND_SIZE),
+                layout=ctx.layout,
+                margin=Edges.even(0),
+                round_=True,
+            )
+            _round_cache = (key, page, {})
+        encoded = _round_cache[2]
+        if fmt not in encoded:
+            encoded[fmt] = encode(_round_cache[1], fmt)
+        return encoded[fmt]
+
+
+def round_png_bytes(ctx: Context) -> bytes:
+    return round_bytes(ctx, "png")

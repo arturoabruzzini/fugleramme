@@ -162,12 +162,10 @@ def _set_cookie(value: str, seconds: int) -> str:
     return f"{COOKIE}={value}; Max-Age={seconds}; Path={BASE_PATH or '/'}; HttpOnly; SameSite=Lax"
 
 
-def _banded_png(ctx: modes.Context) -> bytes:
+def _banded(ctx: modes.Context, fmt: modes.Format) -> bytes:
     """The kiosk's page under a margin test, rendered past the page cache so the band
     never lands in it."""
-    buffer = io.BytesIO()
-    banded(modes.render(ctx).convert("RGB"), ctx.margin, (0, 0, 0)).save(buffer, format="PNG")
-    return buffer.getvalue()
+    return modes.encode(banded(modes.render(ctx).convert("RGB"), ctx.margin, (0, 0, 0)), fmt)
 
 
 def make_handler(
@@ -187,9 +185,10 @@ def make_handler(
 
     # Held across requests: an outage must not blank every viewer at once. Tied
     # to the detector that drew it, since another station's birds are not ours.
-    last_page: bytes | None = None
+    # The last good page in each format, served while the detector is away.
+    last_page: dict[modes.Format, bytes] = {}
     last_from = ""
-    last_round: bytes | None = None
+    last_round: dict[modes.Format, bytes] = {}
     last_round_from = ""
     # The panel page last packed for /frame.e6, the poll it carried, and the frame
     # it was packed from.
@@ -458,7 +457,7 @@ def make_handler(
             state = status.wifi
             return state if state is not None and state.up else None
 
-        def _page_png(self):
+        def _page(self, fmt: modes.Format):
             nonlocal last_page, last_from
             shown = self._setup_shown()
             if shown is not None:
@@ -466,36 +465,35 @@ def make_handler(
                 page = modes.setup_screen(
                     shown, settings, settings.web_size(glass(settings)), False
                 )
-                buffer = io.BytesIO()
-                page.save(buffer, format="PNG")
-                self._send_cached(buffer.getvalue(), "image/png")
+                self._send_cached(modes.encode(page, fmt), f"image/{fmt}")
                 return
             if source.base_url != last_from:
-                last_page, last_from = None, source.base_url
+                last_page, last_from = {}, source.base_url
             test = status.testing()
             try:
                 ctx = self._context(under_test(store.get(), test))
-                last_page = modes.png_bytes(ctx) if test is None else _banded_png(ctx)
+                body = modes.page_bytes(ctx, fmt) if test is None else _banded(ctx, fmt)
+                last_page = {**last_page, fmt: body}
             except Unavailable as exc:
-                if last_page is None:
+                if fmt not in last_page:
                     raise
                 self.degraded = True
                 note(f"Detector unavailable, serving the last kiosk page ({exc})", True)
-            self._send_cached(last_page, "image/png")
+            self._send_cached(last_page[fmt], f"image/{fmt}")
 
-        def _round_png(self):
+        def _round(self, fmt: modes.Format):
             nonlocal last_round, last_round_from
             if source.base_url != last_round_from:
-                last_round, last_round_from = None, source.base_url
+                last_round, last_round_from = {}, source.base_url
             settings = replace(store.get(), lookback_hours=modes.ROUND_HOURS, web_lock=False)
             try:
-                last_round = modes.round_png_bytes(self._context(settings))
+                last_round = {**last_round, fmt: modes.round_bytes(self._context(settings), fmt)}
             except Unavailable as exc:
-                if last_round is None:
+                if fmt not in last_round:
                     raise
                 self.degraded = True
                 note(f"Detector unavailable, serving the last round page ({exc})", True)
-            self._send_cached(last_round, "image/png")
+            self._send_cached(last_round[fmt], f"image/{fmt}")
 
         def _preview_png(self):
             # The panel's page where there is one, else the kiosk's.
@@ -638,11 +636,13 @@ def make_handler(
             self._send(200, b"ok", "text/plain")
 
         ROUTES: ClassVar[dict] = {
-            "/collage.png": _page_png,
+            "/collage.png": lambda self: self._page("png"),
+            "/collage.webp": lambda self: self._page("webp"),
             "/frame.e6": _e6,
             "/frame.png": _frame_png,
             "/preview.png": _preview_png,
-            "/round.png": _round_png,
+            "/round.png": lambda self: self._round("png"),
+            "/round.webp": lambda self: self._round("webp"),
             "/state": _state,
             "/info": _info,
             "/paper.png": _paper,
