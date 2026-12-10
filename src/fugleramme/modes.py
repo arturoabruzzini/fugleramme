@@ -32,6 +32,7 @@ from .names import drawable_keys, image_for, normalize, perches_for, resolve
 from .render import fonts
 from .render.collage import KEY_LIMIT, NO_LIMIT, gather_entries, render_collage, selected_species
 from .render.page import NEW, Edges, day_ordinal
+from .render.paper import PANEL_PAPER
 from .render.plate import effective_margin, render_plate
 from .render.setup import setup_page
 from .source import Source, Species
@@ -456,22 +457,33 @@ def encode(page: Image.Image, fmt: Format) -> bytes:
     return buffer.getvalue()
 
 
-_cache: tuple[tuple, Image.Image, dict[Format, bytes]] | None = None
+# One per paper: the textured kiosk page and the flat one must not evict each other.
+_cache: dict[bool, tuple[tuple, Image.Image, dict[Format, bytes]]] = {}
 _cache_lock = threading.Lock()
+
+
+def white_paper(page: Image.Image) -> Image.Image:
+    """The flat page with its cream paper lifted to white, a channel at a time. For a
+    client that dithers to its own palette, whose white is pure: cream would dither
+    to dots. Every halo is blended to that same cream, so it goes white too."""
+    lut = [min(255, round(v * 255 / paper)) for paper in PANEL_PAPER for v in range(256)]
+    return page.convert("RGB").point(lut)
 
 
 def page_bytes(ctx: Context, fmt: Format) -> bytes:
     """The current page, encoded, for the HTTP endpoints. One render serves every
     format. The lock is held across the render so concurrent kiosk requests wait
-    for one render instead of each doing their own."""
-    global _cache
+    for one render instead of each doing their own. An untextured page comes on
+    white paper: see white_paper."""
     with _cache_lock:
         key = state_key(ctx)
-        if _cache is None or _cache[0] != key:
-            _cache = (key, render(ctx), {})
-        encoded = _cache[2]
+        cached = _cache.get(ctx.textured)
+        if cached is None or cached[0] != key:
+            page = render(ctx) if ctx.textured else white_paper(render(ctx))
+            cached = _cache[ctx.textured] = (key, page, {})
+        encoded = cached[2]
         if fmt not in encoded:
-            encoded[fmt] = encode(_cache[1], fmt)
+            encoded[fmt] = encode(cached[1], fmt)
         return encoded[fmt]
 
 

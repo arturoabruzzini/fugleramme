@@ -93,6 +93,7 @@ FILES = {
     "/": ("kiosk.html", HTML),
     "/index.html": ("kiosk.html", HTML),
     "/plain": ("plain.html", HTML),
+    "/flat": ("flat.html", HTML),
     "/admin.css": ("admin.css", "text/css; charset=utf-8"),
     # What a phone or tablet saves to its home screen. iOS asks for the touch icon
     # at the root even on a page that does not link it.
@@ -187,7 +188,7 @@ def make_handler(
     # Held across requests: an outage must not blank every viewer at once. Tied
     # to the detector that drew it, since another station's birds are not ours.
     # The last good page in each format, served while the detector is away.
-    last_page: dict[modes.Format, bytes] = {}
+    last_page: dict[tuple[modes.Format, bool], bytes] = {}
     last_from = ""
     last_round: dict[modes.Format, bytes] = {}
     last_round_from = ""
@@ -437,7 +438,7 @@ def make_handler(
         def _query(self) -> dict[str, list[str]]:
             return parse_qs(urlparse(self.path).query, keep_blank_values=True)
 
-        def _context(self, settings: Settings) -> modes.Context:
+        def _context(self, settings: Settings, textured: bool = True) -> modes.Context:
             attached = glass(settings)
             locked = settings.web_lock and attached is not None
             return modes.context(
@@ -445,9 +446,13 @@ def make_handler(
                 images_dir,
                 settings,
                 namer(settings.primary_language, settings.secondary_language, store.path.parent),
-                settings.web_size(attached),
+                # Flat is for a panel that dithers it: its own pixels, not the kiosk's.
+                settings.oriented(attached)
+                if attached and not textured
+                else settings.web_size(attached),
                 panel=locked,
                 glass=min(attached) if locked and attached else None,
+                textured=textured,
             )
 
         def _edited(self) -> Settings:
@@ -461,7 +466,7 @@ def make_handler(
             state = status.wifi
             return state if state is not None and state.up else None
 
-        def _page(self, fmt: modes.Format):
+        def _page(self, fmt: modes.Format, textured: bool = True):
             nonlocal last_page, last_from
             shown = self._setup_shown()
             if shown is not None:
@@ -475,15 +480,17 @@ def make_handler(
                 last_page, last_from = {}, source.base_url
             test = status.testing()
             try:
-                ctx = self._context(under_test(store.get(), test))
+                # The flat page is the panel's, whatever shape the kiosk is set to.
+                settings = store.get() if textured else replace(store.get(), web_lock=True)
+                ctx = self._context(under_test(settings, test), textured)
                 body = modes.page_bytes(ctx, fmt) if test is None else _banded(ctx, fmt)
-                last_page = {**last_page, fmt: body}
+                last_page = {**last_page, (fmt, textured): body}
             except Unavailable as exc:
-                if fmt not in last_page:
+                if (fmt, textured) not in last_page:
                     raise
                 self.degraded = True
                 note(f"Detector unavailable, serving the last kiosk page ({exc})", True)
-            self._send_cached(last_page[fmt], f"image/{fmt}")
+            self._send_cached(last_page[fmt, textured], f"image/{fmt}")
 
         def _round(self, fmt: modes.Format):
             nonlocal last_round, last_round_from, round_read_at
@@ -644,6 +651,8 @@ def make_handler(
         ROUTES: ClassVar[dict] = {
             "/collage.png": lambda self: self._page("png"),
             "/collage.webp": lambda self: self._page("webp"),
+            # The panel's flat page for a client that dithers it itself.
+            "/flat.png": lambda self: self._page("png", textured=False),
             "/frame.e6": _e6,
             "/frame.png": _frame_png,
             "/preview.png": _preview_png,

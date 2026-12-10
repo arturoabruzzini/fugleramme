@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Fugleramme</title>
+<!-- For a browser renderer that screenshots the page and dithers it to its own
+     panel, such as TRMNL BYOS: flat paper, white, no grain to turn into dots. -->
+<style>
+  html, body { margin: 0; height: 100%; background: #fff; }
+  img { display: block; width: 100%; height: 100%; object-fit: contain; }
+</style>
+</head>
+<body>
+<!-- The renderer waits for this flag rather than a fixed delay before it captures. -->
+<img src="flat.png" alt="Birds seen recently"
+     onload="document.documentElement.setAttribute('data-collage-ready', '1')">
+</body>
+</html>

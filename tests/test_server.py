@@ -561,6 +561,8 @@ def test_every_route_is_either_the_kiosk_or_behind_the_password(tmp_path, source
         "/",
         "/index.html",
         "/plain",
+        "/flat",
+        "/flat.png",
         "/admin.css",
         "/apple-touch-icon.png",
         "/icon-512.png",
@@ -1301,3 +1303,24 @@ def test_the_round_page_dates_itself_by_the_last_detector_read(
         assert status == 200 and held["Last-Modified"] == headers["Last-Modified"]
         status, held, _page = _fetch(base + route, headers={"If-None-Match": headers["ETag"]})
         assert status == 304 and held["Last-Modified"] == headers["Last-Modified"]
+
+
+def test_the_flat_page_is_the_panels_on_white_paper(ext_eink_panel):
+    """For a client that dithers to its own palette: the panel's untextured page at
+    the panel's size, its cream paper lifted to white so it dithers to no dots."""
+    ext_eink_panel.store.update(external_panel_size="7.3")
+    status, headers, body = _fetch(ext_eink_panel.base + "/flat.png")
+    assert (status, headers["Content-Type"]) == (200, "image/png")
+    page = Image.open(io.BytesIO(body)).convert("RGB")
+    assert page.size == (800, 480)
+    assert page.getpixel((0, 0)) == (255, 255, 255)
+    assert len(page.getcolors(1 << 24)) > 2  # the birds keep their tones
+    kiosk = Image.open(io.BytesIO(_fetch(ext_eink_panel.base + "/collage.png")[2]))
+    assert kiosk.convert("RGB").getpixel((0, 0)) != (255, 255, 255)
+
+
+def test_the_flat_page_has_a_page_that_says_when_it_is_drawn(frame):
+    """A browser renderer screenshots /flat; it waits for this flag before capturing."""
+    status, headers, body = _fetch(frame + "/flat")
+    assert (status, headers["Content-Type"]) == (200, "text/html; charset=utf-8")
+    assert b'src="flat.png"' in body and b"data-collage-ready" in body
