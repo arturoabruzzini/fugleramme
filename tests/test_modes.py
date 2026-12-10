@@ -444,3 +444,40 @@ def test_png_and_webp_share_one_render(source, images, tmp_path, monkeypatch):
     modes.page_bytes(ctx, "png")
     modes.page_bytes(ctx, "webp")
     assert len(renders) == 1
+
+
+def test_the_round_page_spotlights_the_latest_bird(source, images, tmp_path, monkeypatch):
+    """The round page follows the frame's spotlight, as the kiosk does: the latest
+    bird in the middle, kept on the page even past the species limit."""
+    drawn = []
+    real = modes.render_collage
+
+    def render_collage(entries, *args, **kwargs):
+        drawn.append(([name for name, _ in entries], kwargs.get("spotlight")))
+        return real(entries, *args, **kwargs)
+
+    monkeypatch.setattr(modes, "render_collage", render_collage)
+    rows = [_row(3, TIT, 0), _row(2, BLACKBIRD, 1), _row(1, BLACKBIRD, 2)]
+    for on in (False, True):
+        ctx = _ctx(source(rows=rows), images, tmp_path, "collage", species_limit=1, spotlight=on)
+        modes.round_png_bytes(ctx)
+    assert drawn == [([BLACKBIRD], None), ([TIT], TIT)]
+
+
+def test_the_round_page_redraws_when_another_bird_takes_the_spotlight(
+    images, tmp_path, detector, monkeypatch
+):
+    renders = []
+    real = modes.render_collage
+    monkeypatch.setattr(modes, "render_collage", lambda *a, **k: renders.append(1) or real(*a, **k))
+    rows = [_row(2, TIT, 1), _row(1, BLACKBIRD, 2)]
+    url, _httpd = detector(rows=rows)
+    detections = ApiSource(url)
+
+    def draw():
+        modes.round_png_bytes(_ctx(detections, images, tmp_path, "collage", spotlight=True))
+
+    draw()
+    _heard(detections, rows, _row(3, BLACKBIRD, 0))
+    draw()
+    assert len(renders) == 2  # the same two birds, a different one in the middle

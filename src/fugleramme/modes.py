@@ -501,9 +501,11 @@ _round_lock = threading.Lock()
 def round_bytes(ctx: Context, fmt: Format) -> bytes:
     """The birds of the context's window packed into a circle on a clear sheet,
     encoded, for round screens that draw their own background. Always a
-    collage, whatever the frame's mode, with no names and no margin."""
+    collage, whatever the frame's mode, with no names and no margin. The
+    frame's spotlight carries over: the latest bird in the middle."""
     global _round_cache
     with _round_lock:
+        spotlit = _spotlit(ctx)
         entries = gather_entries(
             ctx.source,
             ctx.images_dir,
@@ -512,15 +514,16 @@ def round_bytes(ctx: Context, fmt: Format) -> bytes:
             ctx.lookback_hours,
             ctx.species_limit,
             ctx.ranking,
-            None,
+            spotlit,
         )
-        key = (tuple((name, str(path)) for name, path in entries), ctx.layout)
+        key = (tuple((name, str(path)) for name, path in entries), ctx.layout, spotlit)
         if _round_cache is None or _round_cache[0] != key:
             page = render_collage(
                 entries,
                 (ROUND_SIZE, ROUND_SIZE),
                 layout=ctx.layout,
                 margin=Edges.even(0),
+                spotlight=spotlit,
                 round_=True,
             )
             _round_cache = (key, page, {})
