@@ -34,8 +34,8 @@ import socket
 import threading
 import time
 from dataclasses import replace
-from email.utils import formatdate
 from datetime import datetime
+from email.utils import formatdate
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
