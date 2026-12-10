@@ -415,3 +415,17 @@ def test_a_name_no_face_here_can_draw_reads_as_the_scientific_one(
 
     monkeypatch.setattr(features, "check", lambda name: name == "raqm" or check(name))
     assert modes._labeller(ctx)(TIT) == arabic
+
+
+def test_the_round_page_gathers_its_birds_under_its_lock(source, images, tmp_path, monkeypatch):
+    """Gathered outside, a slower request could cache an older set over a newer one."""
+    held = []
+    real = modes.gather_entries
+
+    def gather(*args, **kwargs):
+        held.append(modes._round_lock.locked())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(modes, "gather_entries", gather)
+    modes.round_png_bytes(_ctx(source(rows=[]), images, tmp_path, "collage"))
+    assert held == [True]

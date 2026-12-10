@@ -472,17 +472,17 @@ def round_png_bytes(ctx: Context) -> bytes:
     as PNG, for round screens that draw their own background. Always a
     collage, whatever the frame's mode, with no names and no margin."""
     global _round_cache
-    entries = gather_entries(
-        ctx.source,
-        ctx.images_dir,
-        ctx.style,
-        ctx.day,
-        ctx.lookback_hours,
-        ctx.species_limit,
-        ctx.ranking,
-        None,
-    )
     with _round_lock:
+        entries = gather_entries(
+            ctx.source,
+            ctx.images_dir,
+            ctx.style,
+            ctx.day,
+            ctx.lookback_hours,
+            ctx.species_limit,
+            ctx.ranking,
+            None,
+        )
         key = (tuple((name, str(path)) for name, path in entries), ctx.layout)
         if _round_cache is not None and _round_cache[0] == key:
             return _round_cache[1]
