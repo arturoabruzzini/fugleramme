@@ -458,3 +458,42 @@ def png_bytes(ctx: Context) -> bytes:
         render(ctx).save(buffer, format="PNG", compress_level=4)
         _cache = (key, buffer.getvalue())
         return _cache[1]
+
+
+ROUND_SIZE = 1600  # a full-width phone widget stays sharp; a watch scales it down
+# Hours the round page reaches back, whatever the frame's own lookback is.
+ROUND_HOURS = 12
+_round_cache: tuple[tuple, bytes] | None = None
+_round_lock = threading.Lock()
+
+
+def round_png_bytes(ctx: Context) -> bytes:
+    """The birds of the context's window packed into a circle on a clear sheet,
+    as PNG, for round screens that draw their own background. Always a
+    collage, whatever the frame's mode, with no names and no margin."""
+    global _round_cache
+    entries = gather_entries(
+        ctx.source,
+        ctx.images_dir,
+        ctx.style,
+        ctx.day,
+        ctx.lookback_hours,
+        ctx.species_limit,
+        ctx.ranking,
+        None,
+    )
+    with _round_lock:
+        key = (tuple((name, str(path)) for name, path in entries), ctx.layout)
+        if _round_cache is not None and _round_cache[0] == key:
+            return _round_cache[1]
+        page = render_collage(
+            entries,
+            (ROUND_SIZE, ROUND_SIZE),
+            layout=ctx.layout,
+            margin=Edges.even(0),
+            round_=True,
+        )
+        buffer = io.BytesIO()
+        page.save(buffer, format="PNG", compress_level=4)
+        _round_cache = (key, buffer.getvalue())
+        return _round_cache[1]

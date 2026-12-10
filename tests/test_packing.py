@@ -280,3 +280,29 @@ def test_a_plate_that_will_not_open_says_which_file(tmp_path):
     with pytest.raises(UnidentifiedImageError) as caught:
         trim(junk)
     assert any(str(junk) in note for note in caught.value.__notes__)
+
+
+def test_circle_outside_blocks_the_corners_and_frees_the_middle():
+    blocked = packing.circle_outside(400, 400, margin=0.0)
+    assert blocked.shape == (400, 400) and blocked.dtype == bool
+    assert blocked[0, 0] and blocked[0, 399] and blocked[399, 0] and blocked[399, 399]
+    assert not blocked[200, 200] and not blocked[200, 2] and not blocked[2, 200]
+
+
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+def test_blocked_cells_are_never_covered(layout):
+    blocked = packing.circle_outside(400, 400)
+    placed = LAYOUTS[layout].pack(_sprites(6), 400, 400, None, blocked=blocked)
+    assert placed is not None
+    for sprite, x, y in placed:
+        h, w = sprite.mask.shape
+        assert not (blocked[y : y + h, x : x + w] & sprite.mask).any()
+
+
+@pytest.mark.parametrize("layout", sorted(LAYOUTS))
+def test_a_set_that_only_fits_through_the_corners_is_reported(layout):
+    """Four birds that fit a square page only by using its corners."""
+    sprites = [_Sprite(n, 40, np.ones((40, 40), dtype=bool)) for n in range(4)]
+    assert LAYOUTS[layout].pack(sprites, 120, 120) is not None
+    blocked = packing.circle_outside(120, 120, margin=0.0)
+    assert LAYOUTS[layout].pack(sprites, 120, 120, None, blocked=blocked) is None

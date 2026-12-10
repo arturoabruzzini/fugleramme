@@ -567,6 +567,7 @@ def test_every_route_is_either_the_kiosk_or_behind_the_password(tmp_path, source
         "/favicon.png",
         "/manifest.webmanifest",
         "/collage.png",
+        "/round.png",
         "/frame.e6",
         "/frame.png",
         "/state",
@@ -1194,3 +1195,31 @@ def test_no_page_script_or_manifest_names_a_path_from_the_root():
     files = [f for f in STATIC_DIR.parent.rglob("*") if f.suffix in shipped]
     assert files
     assert [f.name for f in files if absolute.search(f.read_text())] == []
+
+
+def test_the_round_page_is_a_square_transparent_png_with_an_etag(frame):
+    status, headers, body = _fetch(frame + "/round.png")
+    assert (status, headers["Content-Type"]) == (200, "image/png")
+    page = Image.open(io.BytesIO(body))
+    assert page.size == (1600, 1600) and page.mode == "RGBA"
+    assert page.getpixel((0, 0))[3] == 0
+    assert _fetch(frame + "/round.png", headers={"If-None-Match": headers["ETag"]})[0] == 304
+
+
+def test_the_round_page_holds_its_last_render_when_the_detector_goes_away(
+    tmp_path, detector, monkeypatch
+):
+    """A watch keeps whatever it was last sent, so an error here must never be
+    the answer it stores in place of a good page."""
+    monkeypatch.setattr(api, "_TTL", 0)
+    monkeypatch.setattr(api, "_HOLD", 0)
+    url, fake = detector(count=40, seed=0)
+    for base in _serve(tmp_path, ApiSource(url)):
+        status, _headers, page = _fetch(base + "/round.png")
+        assert status == 200
+
+        fake.shutdown()
+        fake.server_close()
+        assert _fetch(base + "/species")[0] == 503
+
+        assert _fetch(base + "/round.png")[::2] == (200, page)

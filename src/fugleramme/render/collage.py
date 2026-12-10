@@ -186,6 +186,18 @@ class _Sprite:
     label_w: int = 0  # the reserved box; the redrawn name is centred in it
 
 
+def _clear_of(placed, blocked: np.ndarray) -> bool:
+    """Whether no placed footprint covers a blocked pixel or leaves the page."""
+    height, width = blocked.shape
+    for sprite, x, y in placed:
+        h, w = sprite.mask.shape
+        if x < 0 or y < 0 or x + w > width or y + h > height:
+            return False
+        if (blocked[y : y + h, x : x + w] & sprite.mask).any():
+            return False
+    return True
+
+
 def _center(placed, width: int, height: int):
     """Shift the packed cluster so its bounding box is centred on the canvas."""
     xs0 = min(x for _, x, _ in placed)
@@ -258,6 +270,7 @@ def _layout(
     layout: str,
     mask_of: _Mask = text_room,
     pin: _Pin | None = None,
+    round_: bool = False,
 ):
     """Shrink the set until every bird, name included, fits, then bisect back
     toward the size that failed, for as many steps as the layout affords.
@@ -265,6 +278,9 @@ def _layout(
     to shrink too: a fixed-size name never yields, so a full page of them cannot
     converge at all. A `pin` comes first in `order`."""
     chosen = packing.layout_of(layout)
+    # Only a round page passes `blocked`, so a packer that knows nothing of it
+    # still packs every other page.
+    blocking = {"blocked": packing.circle_outside(width, height)} if round_ else {}
     art, centre_at = _held(pin, alphas[pin.entry], flips[pin.entry]) if pin else (None, (0, 0))
 
     @cache  # one font per size. Only the size is packed; the draw pass re-rasterizes
@@ -313,10 +329,16 @@ def _layout(
         if crowded:
             return None
         anchor = _at(held(px).art_at, 1, centre_at) if pin else None
-        placed = chosen.pack(sprites, width, height, anchor)
+        placed = chosen.pack(sprites, width, height, anchor, **blocking)
         if placed is None:
             return None
-        return (placed if pin else _center(placed, width, height)), px
+        if pin:
+            return placed, px
+        centred = _center(placed, width, height)
+        # A round page keeps its pack where centring would slide a bird over the edge.
+        if round_ and not _clear_of(centred, blocking["blocked"]):
+            return placed, px
+        return centred, px
 
     fit = None
     failed = None  # the smallest size that did not fit, if any did
@@ -374,6 +396,7 @@ def _placements(
     margin: Edges,
     mask_of: _Mask,
     spotlight: str | None = None,
+    round_: bool = False,
 ) -> tuple[tuple[_Placed, ...], int]:
     """Pack the page, or return the cached packing. A kiosk locked to the panel
     packs identically to it - only `scale` and the paper differ - so whichever
@@ -420,10 +443,14 @@ def _placements(
             order = [index, *order]
         args = (names, alphas, order, weights, flips, base, *box)
 
-        placed, used_px = _layout(*args, font_key, name_px, label_text, layout, mask_of, pin)
+        placed, used_px = _layout(
+            *args, font_key, name_px, label_text, layout, mask_of, pin, round_
+        )
         if placed is None and font_key:  # birds beat blank paper
             log.warning("No layout fits %d species with names at %dx%d", len(names), *box)
-            placed, used_px = _layout(*args, None, name_px, label_text, layout, mask_of, pin)
+            placed, used_px = _layout(
+                *args, None, name_px, label_text, layout, mask_of, pin, round_
+            )
 
         result = (
             tuple(
@@ -461,6 +488,7 @@ def render_collage(
     spotlight: str | None = None,
     glass: int | None = None,
     name_key_first: bool = False,
+    round_: bool = False,
 ) -> Image.Image:
     """Composite the given (name, image) entries into a tightly packed collage.
 
@@ -474,11 +502,19 @@ def render_collage(
     spotlight: the entry drawn large in the middle, the rest packed round it.
     glass: the short side of the screen the page is for, if not this output's.
     name_key_first: the key left of the birds or above them, not right or below.
+    round_: birds inside the inscribed circle on a transparent sheet, with no
+    names and no perch, for a round screen that draws its own background.
     """
-    canvas = blank(resolution, textured)
+    if round_:
+        canvas = Image.new("RGBA", resolution, (0, 0, 0, 0))
+        show_names = name_key = False
+    else:
+        canvas = blank(resolution, textured)
 
     kept = [(name, path) for name, path in entries if path is not None]
     if not kept:
+        if round_:
+            return canvas
         draw_perch(canvas, perches, day_ordinal(), textured)
         return canvas
     glass = glass or min(resolution)
@@ -517,6 +553,7 @@ def render_collage(
         _with_second(text_room, _PACK_SHORT, glass),
         spotlight,
         glass,
+        round_,
     )
     # Names last: halos feather past the collision mask, so a name drawn inline
     # with the birds would be washed over by the next neighbour.
@@ -551,6 +588,7 @@ def _draw_birds(
     mask_of: _Mask = text_room,
     spotlight: str | None = None,
     glass: int = _PACK_SHORT,
+    round_: bool = False,
 ) -> tuple[tuple[_Placed, ...], int]:
     """Pack the birds into a `pack` box and draw them at `origin`, `scale`
     times larger, labels reserved but not drawn. Returns the placements and
@@ -571,6 +609,7 @@ def _draw_birds(
         margin,
         spotlight,
         glass,  # how small a second language may get
+        round_,
     )
     placed, used_px = _placements(
         key,
@@ -585,6 +624,7 @@ def _draw_birds(
         margin,
         mask_of,
         spotlight,
+        round_,
     )
 
     for p in placed:
@@ -592,7 +632,10 @@ def _draw_birds(
         at = _at(p.at, scale, origin)
         corner = (at[0] - PAD, at[1] - PAD)
         proc = process_sprite(art, corner, textured=textured)
-        canvas.paste(proc, corner, proc)
+        if canvas.mode == "RGBA" and min(corner) >= 0:
+            canvas.alpha_composite(proc, corner)  # over clear paper: keep the edge's alpha
+        else:
+            canvas.paste(proc, corner, proc)
     return placed, used_px
 
 
