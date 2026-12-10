@@ -34,6 +34,7 @@ import socket
 import threading
 import time
 from dataclasses import replace
+from email.utils import formatdate
 from datetime import datetime
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -190,6 +191,9 @@ def make_handler(
     last_from = ""
     last_round: dict[modes.Format, bytes] = {}
     last_round_from = ""
+    # When the round page last came from a live read of the detector. Sent as its
+    # Last-Modified, so a page held through an outage ages instead of passing as fresh.
+    round_read_at = 0.0
     # The panel page last packed for /frame.e6, the poll it carried, and the frame
     # it was packed from.
     packed: tuple[Frame, int, bytes] | None = None
@@ -482,18 +486,20 @@ def make_handler(
             self._send_cached(last_page[fmt], f"image/{fmt}")
 
         def _round(self, fmt: modes.Format):
-            nonlocal last_round, last_round_from
+            nonlocal last_round, last_round_from, round_read_at
             if source.base_url != last_round_from:
                 last_round, last_round_from = {}, source.base_url
             settings = replace(store.get(), lookback_hours=modes.ROUND_HOURS, web_lock=False)
             try:
                 last_round = {**last_round, fmt: modes.round_bytes(self._context(settings), fmt)}
+                round_read_at = time.time()
             except Unavailable as exc:
                 if fmt not in last_round:
                     raise
                 self.degraded = True
                 note(f"Detector unavailable, serving the last round page ({exc})", True)
-            self._send_cached(last_round[fmt], f"image/{fmt}")
+            dated = {"Last-Modified": formatdate(round_read_at, usegmt=True)}
+            self._send_cached(last_round[fmt], f"image/{fmt}", dated)
 
         def _preview_png(self):
             # The panel's page where there is one, else the kiosk's.

@@ -82,7 +82,7 @@
 </head>
 <body>
 <div id="paper"></div>
-<img id="collage" src="collage.webp" alt="Birds seen recently" hidden>
+<img id="collage" src="collage.webp" onerror="this.onerror=null;this.src='collage.png'" alt="Birds seen recently" hidden>
 <p id="waiting" hidden>Waiting for BirdNET-Go<br><a href="admin">Configure it in the admin panel</a></p>
 <div id="over"></div>
 <div id="controls">
@@ -189,6 +189,8 @@
         token = state.token;
         const next = new Image();  // decode before swapping, so the frame never blanks
         next.onload = () => swap(next);
+        // Safari before 14 has no WebP decoder: fall back to the PNG once.
+        next.onerror = () => { next.onerror = null; next.src = "collage.png?v=" + encodeURIComponent(token); };
         next.src = "collage.webp?v=" + encodeURIComponent(token);
         if (root.classList.contains("open")) tell();
       }

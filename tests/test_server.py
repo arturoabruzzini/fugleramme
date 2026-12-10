@@ -1267,3 +1267,37 @@ def test_the_webp_page_outlives_the_detector(tmp_path, detector, monkeypatch, ro
         assert _fetch(base + "/species")[0] == 503
 
         assert _fetch(base + route)[::2] == (200, page)
+
+
+def test_the_kiosk_falls_back_to_png_where_webp_does_not_decode():
+    """Safari before 14 runs the kiosk's script but cannot decode WebP: without a
+    fallback an old wall-mounted iPad shows blank paper."""
+    kiosk = (STATIC_DIR / "kiosk.html").read_text()
+    assert "onerror=\"this.onerror=null;this.src='collage.png'\"" in kiosk
+    assert re.search(r"next\.onerror = \(\) => \{[^}]*collage\.png\?v=", kiosk)
+
+
+@pytest.mark.parametrize("route", ["/round.png", "/round.webp"])
+def test_the_round_page_dates_itself_by_the_last_detector_read(
+    tmp_path, detector, monkeypatch, route
+):
+    """A held page is not a fresh one: through an outage the date stays at the last
+    good read, so a watch can say "as of" instead of passing old birds off as current."""
+    from email.utils import parsedate_to_datetime
+
+    monkeypatch.setattr(api, "_TTL", 0)
+    monkeypatch.setattr(api, "_HOLD", 0)
+    url, fake = detector(count=40, seed=0)
+    for base in _serve(tmp_path, ApiSource(url)):
+        status, headers, _page = _fetch(base + route)
+        assert status == 200
+        read = parsedate_to_datetime(headers["Last-Modified"])
+        assert abs((datetime.now(read.tzinfo) - read).total_seconds()) < 5
+
+        fake.shutdown()
+        fake.server_close()
+        time.sleep(1.1)  # HTTP dates count whole seconds
+        status, held, _page = _fetch(base + route)
+        assert status == 200 and held["Last-Modified"] == headers["Last-Modified"]
+        status, held, _page = _fetch(base + route, headers={"If-None-Match": headers["ETag"]})
+        assert status == 304 and held["Last-Modified"] == headers["Last-Modified"]

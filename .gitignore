@@ -39,3 +39,6 @@ tools/platereview/review*/
 # under .claude/skills are checked in, so the folder is ignored a child at a time.
 .claude/*
 !.claude/skills/
+
+# Claude Code session state written next to the working directory
+src/**/.claude/
